@@ -30,6 +30,10 @@ const HANDOFF_PROMPT =
 // however the person asked for it (the wording of a message is not checked: it may
 // only mention ending). Plugin skills arrive as `plugin:name`.
 const CLOSING_SKILL = /(^|:)(end-session|checkpoint|handoff)$/i
+// A handoff note written by the main loop counts too: Claude may follow a closing
+// skill it already read earlier in the conversation without running it again
+// (a reopened session's second `end session`), so the skill hook alone misses it.
+const HANDOFF_FILE = /(^|[\\/])(handoffs[\\/][^\\/]+\.md|HANDOFF\.md)$/i
 
 // Context bar: 100% = 200k tokens, where a conversation is too heavy (every
 // reply re-reads all of it). Conversations start near 70k of standing
@@ -349,6 +353,15 @@ export const register: Register = on => {
   on('skill.prompt', async ($, e, next) => {
     if (CLOSING_SKILL.test(e.skill)) await update($, handoffSentAt, () => Date.now())
     return next(e)
+  })
+
+  // A handoff note was written (Write or Edit on the main loop): same as above.
+  on('tool.call', async ($, e, next) => {
+    const r = await next(e)
+    if (!e.agentId && (e.tool === 'Write' || e.tool === 'Edit') && HANDOFF_FILE.test(e.file_path ?? '')) {
+      await update($, handoffSentAt, () => Date.now())
+    }
+    return r
   })
   // Main-loop requests only: when each went out (the cache lifetime counts from
   // there), the lifetime it wrote, the context size, and a learned input price
